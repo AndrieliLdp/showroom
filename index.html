@@ -88,6 +88,25 @@
   </main>
 </section>
 
+<!-- CRIAR PIN (1º acesso) -->
+<section id="tela-pin" class="oculto">
+  <main style="padding-top:10vh">
+    <div class="card">
+      <img class="logo-login" src="logo.png" alt="">
+      <h2 class="titulo-login">CRIE SEU PIN</h2>
+      <p class="peq" id="pin-ola"></p>
+      <p class="peq">Escolha um PIN só seu, com <b>6 a 8 números</b>. Evite sequências (123456), números repetidos e datas. É ele que você vai usar daqui pra frente.</p>
+      <label>Novo PIN</label>
+      <input id="pin-novo" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8">
+      <label>Repita o novo PIN</label>
+      <input id="pin-conf" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8">
+      <div id="pin-msg"></div>
+      <button class="pri" id="btn-pin">Salvar meu PIN</button>
+      <button class="sec" id="btn-pin-sair">Sair</button>
+    </div>
+  </main>
+</section>
+
 <!-- APP -->
 <section id="tela-app" class="oculto">
   <header>
@@ -226,6 +245,7 @@ async function api(acao, dados, silencioso) {
   catch (e) {
     const m = limpa(e);
     if (m.includes('SESSAO_EXPIRADA')) { sair('Sua sessão expirou. Entre de novo.'); throw new Error('Sessão expirada.'); }
+    if (m.includes('TROCAR_PIN')) { telaPin(); throw new Error('Crie seu PIN para continuar.'); }
     throw new Error(m);
   } finally { if (!silencioso) loading(false); }
 }
@@ -245,12 +265,32 @@ async function entrar() {
 }
 function sair(aviso) {
   S.sessao = null; guardar('show_sessao', null); clearInterval(S.timer);
-  $('#tela-app').classList.add('oculto'); $('#tela-login').classList.remove('oculto');
+  $('#tela-app').classList.add('oculto'); $('#tela-pin').classList.add('oculto'); $('#tela-login').classList.remove('oculto');
   msg('#login-msg', aviso ? 'av' : '', aviso || '');
+}
+
+// ---------- 1º acesso: a pessoa cria o próprio PIN ----------
+function telaPin() {
+  clearInterval(S.timer);
+  $('#tela-login').classList.add('oculto'); $('#tela-app').classList.add('oculto'); $('#tela-pin').classList.remove('oculto');
+  $('#pin-ola').textContent = 'Olá, ' + (S.nome || '').split(' ')[0] + '! Este é o seu primeiro acesso.';
+  $('#pin-novo').value = ''; $('#pin-conf').value = ''; msg('#pin-msg');
+}
+async function salvarPin() {
+  const n = $('#pin-novo').value.trim(), c = $('#pin-conf').value.trim();
+  if (!/^\d{6,8}$/.test(n)) return msg('#pin-msg', 'er', 'O PIN deve ter de 6 a 8 números.');
+  if (n !== c) return msg('#pin-msg', 'er', 'Os dois PINs não são iguais.');
+  try {
+    await api('trocar_pin', { novo: n });
+    $('#tela-pin').classList.add('oculto');
+    await iniciar();
+    toast('PIN criado! Use ele nos próximos acessos.');
+  } catch (e) { if (!limpa(e).includes('Crie seu PIN')) msg('#pin-msg', 'er', limpa(e)); }
 }
 
 async function iniciar() {
   S.base = await api('base');
+  if (S.base.trocarPin) { telaPin(); return; }
   const p = S.base.perfil;
   $('#usuario').textContent = S.nome.split(' ')[0];
   $('#btn-usuarios').classList.toggle('oculto', p !== 'Admin');
@@ -460,7 +500,7 @@ async function carregarUsuarios() {
     const us = await api('usuarios');
     S.usuarios = us;
     $('#us-lista').innerHTML = us.map((u, i) => `<div class="usr ${u.ativo ? '' : 'inativo'}">
-      <div><b>${esc(u.nome)}</b><div class="peq">${esc(u.perfil)}${u.temPin ? '' : ' · <span style="color:var(--er)">sem PIN</span>'}${u.ativo ? '' : ' · inativo'}</div></div>
+      <div><b>${esc(u.nome)}</b><div class="peq">${esc(u.perfil)}${u.temPin ? (u.pinProprio ? '' : ' · <span style="color:var(--av)">aguardando criar PIN</span>') : ' · <span style="color:var(--er)">sem PIN</span>'}${u.ativo ? '' : ' · inativo'}</div></div>
       <button data-i="${i}">Editar</button></div>`).join('');
     $('#us-lista').querySelectorAll('button').forEach(b => b.onclick = () => editarUsuario(S.usuarios[b.dataset.i]));
   } catch (e) { $('#us-lista').innerHTML = `<div class="msg er">${esc(limpa(e))}</div>`; }
@@ -484,6 +524,9 @@ async function salvarUsuario() {
 
 // ---------- eventos ----------
 $('#btn-login').onclick = entrar;
+$('#btn-pin').onclick = salvarPin;
+$('#btn-pin-sair').onclick = () => sair();
+$('#pin-conf').addEventListener('keydown', e => { if (e.key === 'Enter') salvarPin(); });
 $('#pin').addEventListener('keydown', e => { if (e.key === 'Enter') entrar(); });
 $('#btn-sair').onclick = () => sair();
 $('#btn-nv').onclick = registrarVisita;
