@@ -294,7 +294,7 @@ async function iniciar() {
   const p = S.base.perfil;
   $('#usuario').textContent = S.nome.split(' ')[0];
   $('#btn-usuarios').classList.toggle('oculto', p !== 'Admin');
-  const registra = ['Concierge', 'Embaixadora', 'Admin'].includes(p), atende = ['Especialista', 'Embaixadora', 'Admin'].includes(p);
+  const registra = ['Concierge', 'Embaixadora', 'Especialista', 'Admin'].includes(p), atende = ['Especialista', 'Embaixadora', 'Admin'].includes(p);
   const abas = [];
   if (registra) abas.push(['nova', 'Nova visita']);
   if (atende) abas.push(['minhas', p === 'Admin' ? 'Feedbacks' : 'Minhas visitas']);
@@ -303,7 +303,7 @@ async function iniciar() {
   $('#nav').querySelectorAll('button').forEach(b => b.onclick = () => mostrar(b.dataset.aba));
   $('#nv-esp').innerHTML = '<option value="">Escolha…</option>' + S.base.especialistas.map(n => `<option>${esc(n)}</option>`).join('');
   $('#tela-login').classList.add('oculto'); $('#tela-app').classList.remove('oculto');
-  mostrar(abas[0][0]);
+  mostrar(p === 'Especialista' ? 'minhas' : abas[0][0]); // especialista continua abrindo em Minhas visitas
   if (atende) {
     atualizarCardNotif();
     S.vistos = new Set(lerLS('show_vistos_' + S.nome) || []);
