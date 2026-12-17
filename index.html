@@ -46,6 +46,8 @@
   .vis .nm{font-weight:600;font-size:15px}
   .vis .det{font-size:13px;color:var(--sub);margin-top:4px}
   .vis .chips{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+  .vis button.pesq{margin-top:10px;width:100%;padding:10px;border-radius:8px;border:1px solid #a49483;background:#faf8f5;color:var(--az);font-weight:600;font-size:14px}
+  .chip.pq{background:#f1ece5;color:#7a6a58}
   .vis button.abrir{margin-top:10px;width:100%;padding:10px;border-radius:8px;border:0;background:var(--az);color:#fff;font-weight:600;font-size:14px}
   .classes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
   .classes button{padding:12px 6px;border:1px solid var(--borda);background:#fff;border-radius:10px;font-size:14px;color:var(--txt)}
@@ -365,8 +367,58 @@ async function carregarHoje() {
     const pend = vs.filter(v => v.status === 'Aguardando feedback').length;
     const ds = vs.filter(v => v.ds === 'Criado' || v.ds === 'Nota em lead existente').length;
     $('#hj-resumo').innerHTML = `<div><b>${vs.length}</b>visitas</div><div><b>${pend}</b>aguardando</div><div><b>${ds}</b>no DeepSales</div>`;
-    $('#hj-lista').innerHTML = vs.length ? vs.map(v => cardVisita(v, false)).join('') : '<div class="vazio">Nenhuma visita neste dia.</div>';
+    S.hoje = vs;
+    $('#hj-lista').innerHTML = vs.length ? vs.map(v => cardVisita(v, false) .replace(/<\/div>$/, botaoPesquisa(v) + '</div>')).join('') : '<div class="vazio">Nenhuma visita neste dia.</div>';
+    $('#hj-lista').querySelectorAll('button.pesq').forEach(b => b.onclick = () => enviarPesquisa(b.dataset.pq));
   } catch (e) { $('#hj-lista').innerHTML = `<div class="msg er">${esc(limpa(e))}</div>`; }
+}
+
+// ---------- pesquisa de satisfação (fase 2) ----------
+const PESQ_URL = 'https://andrielildp.github.io/pesquisa-showroom/';
+const PESQ_FORA = ['Atend. Não Válido', 'Duplicado'];
+function pesqEnviadas() { return new Set(lerLS('pesq_enviadas') || []); }
+function nomeBonito(t) {
+  return String(t || '').toLowerCase().replace(/(^|[\s-])(\S)/g, (m, e, l) => e + l.toUpperCase());  // igual à aba Corretores da pesquisa
+}
+function clientePesq(v) {
+  const n = (v.nomeCrm && v.nomeCrm !== 'undefined' ? v.nomeCrm : v.nomes) || '';
+  return n.replace(/\s*\+\s*\d+.*$/, '').trim();
+}
+function linkPesq(v, origem) {
+  return PESQ_URL + '?c=' + encodeURIComponent(nomeBonito(v.especialista)) + '&n=' + encodeURIComponent(clientePesq(v)) +
+    '&v=' + encodeURIComponent(v.id) + '&o=' + origem;
+}
+function foneWhats(t) {
+  let d = String(t || '').replace(/\D/g, '');
+  if (d.length === 10 || d.length === 11) d = '55' + d;
+  return d.length >= 12 ? d : '';
+}
+function botaoPesquisa(v) {
+  if (!S.base || S.base.perfil !== 'Admin') return '';            // envio da pesquisa só pelos Admin
+  if (PESQ_FORA.includes(v.classificacao)) return '';
+  const ja = pesqEnviadas().has(v.id), tel = foneWhats(v.telefone);
+  const rot = ja ? (tel ? 'Enviar pesquisa de novo' : 'Copiar link de novo') : (tel ? 'Enviar pesquisa no WhatsApp' : 'Copiar link da pesquisa');
+  return (ja ? '<div class="chips"><span class="chip pq">Pesquisa enviada</span></div>' : '') +
+    `<button class="pesq" data-pq="${esc(v.id)}">${rot}</button>`;
+}
+async function enviarPesquisa(id) {
+  if (!S.base || S.base.perfil !== 'Admin') return;
+  const v = (S.hoje || []).find(x => x.id === id); if (!v) return;
+  const h = new Date().getHours(), saud = h < 12 ? 'Bom dia' : (h < 18 ? 'Boa tarde' : 'Boa noite');
+  const hojeVisita = v.quando.slice(0, 10) === new Date().toLocaleDateString('pt-BR');
+  const nome = clientePesq(v), tel = foneWhats(v.telefone);
+  const texto = `${saud}, ${nome}. Foi um prazer receber ${/\s(e|&)\s/i.test(nome) ? 'vocês' : 'você'}${hojeVisita ? ' hoje' : ''} no Showroom do Kempinski Laje de Pedra. ` +
+    `Se puder, conte-nos em um minuto como foi a sua experiência: ${linkPesq(v, tel ? 'WhatsApp' : 'Link')}`;
+  if (tel) {
+    window.open('https://wa.me/' + tel + '?text=' + encodeURIComponent(texto), '_blank');
+  } else if (navigator.share) {
+    try { await navigator.share({ text: texto }); } catch (e) { return; }
+  } else {
+    try { await navigator.clipboard.writeText(texto); alert('Mensagem com o link copiada. Cole no WhatsApp do cliente.'); }
+    catch (e) { prompt('Copie a mensagem:', texto); }
+  }
+  const set = pesqEnviadas(); set.add(id); localStorage.setItem('pesq_enviadas', JSON.stringify([...set].slice(-500)));
+  carregarHoje();
 }
 
 // ---------- especialista ----------
