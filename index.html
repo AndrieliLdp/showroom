@@ -69,12 +69,21 @@
   .oculto{display:none!important}
   .logo-login{display:block;max-width:200px;width:60%;margin:0 auto 14px}
   .titulo-login{text-align:center;letter-spacing:.25em;font-weight:600;color:var(--az);margin:0 0 14px}
+  #alerta-crm{position:fixed;inset:0;background:#0008;display:flex;align-items:center;justify-content:center;padding:20px;z-index:20}
+  #alerta-crm .cx{background:#f57c00;color:#1b1f23;border-radius:14px;padding:24px 20px;width:100%;max-width:380px;text-align:center;box-shadow:0 8px 30px #0006}
+  #alerta-crm p{margin:0 0 18px;font-size:19px;line-height:1.35;font-weight:700}
+  #alerta-crm button{width:100%;background:#fff;color:#1b1f23;border:0;border-radius:10px;padding:13px;font:inherit;font-size:16px;font-weight:700}
+  #alerta-crm .dt{margin:-6px 0 18px;padding:12px;background:#fff3e0;border-radius:10px;text-align:left;font-size:14px;line-height:1.55}
   #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--az);color:#fff;padding:12px 16px;border-radius:10px;font-size:14px;z-index:10;max-width:92%;box-shadow:0 4px 14px #0003}
 </style>
 </head>
 <body>
 <div id="carregando">Aguarde…</div>
 <div id="toast" class="oculto"></div>
+<!-- Alerta: cliente já cadastrado no DeepSales. Só fecha no OK. -->
+<div id="alerta-crm" class="oculto" role="alertdialog" aria-modal="true" aria-labelledby="alerta-crm-txt">
+  <div class="cx"><p id="alerta-crm-txt">Lead já tem cadastro, procure o seu gerente.</p><div class="dt oculto" id="alerta-crm-det"></div><button id="alerta-crm-ok" type="button">OK</button></div>
+</div>
 
 <!-- LOGIN -->
 <section id="tela-login" class="oculto">
@@ -241,6 +250,38 @@ async function gs(fn, ...args) {
   if (!d.ok) throw new Error(d.erro || 'Erro no servidor.');
   return d.data;
 }
+// Lead já existia no DeepSales: virou nota, ou a nota falhou (detalhe começa com "Nota (")
+function leadJaExiste(r) { return r.ds === 'Nota em lead existente' || (r.ds === 'Erro' && /^Nota \(/.test(r.detalhe || '')); }
+// Alertas laranja em fila: cada um só sai da tela no OK. a = { id, texto, html, ok }
+const alertas = [];
+function alerta(a) { if (alertas.some(x => x.id === a.id)) return; alertas.push(a); if (alertas.length === 1) mostrarAlerta(); }
+function mostrarAlerta() {
+  const a = alertas[0];
+  $('#alerta-crm').classList.toggle('oculto', !a);
+  if (!a) return;
+  $('#alerta-crm-txt').textContent = a.texto;
+  $('#alerta-crm-det').innerHTML = a.html || ''; $('#alerta-crm-det').classList.toggle('oculto', !a.html);
+  $('#alerta-crm-ok').onclick = () => { alertas.shift(); mostrarAlerta(); if (a.ok) a.ok(); };
+  $('#alerta-crm-ok').focus();
+}
+function alertaCadastro() { alerta({ id: 'corretor', texto: 'Lead já tem cadastro, procure o seu gerente.' }); }
+// Gerente: aviso de cliente da equipe que já tinha cadastro. Fica pendente no servidor até o OK.
+const gerOk = new Set();
+async function pollGerente() {
+  if (!S.base || !S.base.gerente) return;
+  const as = await api('avisos_gerente', {}, true);
+  as.filter(a => !gerOk.has(a.id)).forEach(a => {
+    const chave = 'g:' + a.id;
+    if (!S.vistos.has(chave)) {
+      S.vistos.add(chave); guardar('show_vistos_' + S.nome, [...S.vistos].slice(-300));
+      avisoSistema('Lead já tem cadastro', `${a.cliente}, atendido por ${nomeBonito(a.especialista)}, já tem cadastro no DeepSales.`, chave);
+    }
+    alerta({ id: chave, texto: 'Lead da sua equipe já tem cadastro no DeepSales.',
+      html: `<b>Cliente:</b> ${esc(a.cliente)}<br><b>Corretor:</b> ${esc(nomeBonito(a.especialista))}<br><b>Visita:</b> ${esc(a.quando)}<br><b>Classificação:</b> ${esc(a.classificacao)}` +
+        (a.telefone ? `<br><b>Telefone:</b> ${esc(a.telefone)}` : '') + (a.leadCrm ? `<br><b>Lead no DeepSales:</b> ${esc(a.leadCrm)}` : ''),
+      ok: () => { gerOk.add(a.id); api('aviso_gerente_ok', { id: a.id }, true).catch(() => gerOk.delete(a.id)); } });
+  });
+}
 async function api(acao, dados, silencioso) {
   if (!silencioso) loading(true);
   try { return await gs('api', S.sessao, acao, dados || {}); }
@@ -266,7 +307,7 @@ async function entrar() {
   finally { loading(false); }
 }
 function sair(aviso) {
-  S.sessao = null; guardar('show_sessao', null); clearInterval(S.timer);
+  S.sessao = null; guardar('show_sessao', null); clearInterval(S.timer); alertas.length = 0; mostrarAlerta();
   $('#tela-app').classList.add('oculto'); $('#tela-pin').classList.add('oculto'); $('#tela-login').classList.remove('oculto');
   msg('#login-msg', aviso ? 'av' : '', aviso || '');
 }
@@ -482,8 +523,9 @@ async function salvarClass() {
   $('#btn-cl').disabled = true;
   try {
     const r = await api('classificar', d);
+    if (leadJaExiste(r)) alertaCadastro();
     if (r.ds === 'Erro') { msg('#cl-msg', 'er', 'Feedback salvo na planilha, mas o DeepSales recusou:\n' + r.detalhe + '\nCorrija os dados e salve de novo, ou tente mais tarde.'); await recarregarAtual(v.id); return; }
-    toast(r.ds === 'Criado' ? 'Feedback salvo e lead criado no DeepSales ✔' : r.ds === 'Nota em lead existente' ? 'Feedback salvo. Cliente já existia no DeepSales: virou nota no lead ✔' : 'Feedback salvo ✔');
+    toast(r.ds === 'Criado' ? 'Feedback salvo e lead criado no DeepSales ✔' : 'Feedback salvo ✔');
     mostrar('minhas');
   } catch (e) { msg('#cl-msg', 'er', limpa(e)); }
   finally { $('#btn-cl').disabled = false; }
@@ -492,6 +534,7 @@ async function recarregarAtual(id) { try { S.visitas = await api('minhas', {}, t
 async function reenviar(id) {
   try {
     const r = await api('reenviar', { id });
+    if (leadJaExiste(r)) alertaCadastro();
     toast(r.ok ? 'Enviado ao DeepSales ✔' : 'DeepSales recusou de novo: ' + r.detalhe);
   } catch (e) { toast(limpa(e)); }
   carregarMinhas();
@@ -521,18 +564,23 @@ function bip() {
 async function notificar(v) {
   const titulo = 'Novo cliente no Showroom';
   const corpo = `${v.nomes} — passado por ${String(v.concierge).split(' ')[0]}. Toque para dar o feedback.`;
+  toast(corpo);
+  return avisoSistema(titulo, corpo, v.id);
+}
+async function avisoSistema(titulo, corpo, tag) {
   try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {}
-  bip(); toast(corpo);
+  bip();
   if ('Notification' in window && Notification.permission === 'granted') {
     try {
       const reg = await navigator.serviceWorker.getRegistration();
-      if (reg) reg.showNotification(titulo, { body: corpo, icon: 'icon-192.png', badge: 'icon-192.png', tag: v.id, renotify: true, data: { id: v.id } });
-      else new Notification(titulo, { body: corpo, icon: 'icon-192.png', tag: v.id });
+      if (reg) reg.showNotification(titulo, { body: corpo, icon: 'icon-192.png', badge: 'icon-192.png', tag, renotify: true, data: { id: tag } });
+      else new Notification(titulo, { body: corpo, icon: 'icon-192.png', tag });
     } catch (e) {}
   }
 }
 async function poll() {
   if (!S.sessao) return;
+  pollGerente().catch(() => {});
   try {
     const ps = await api('pendentes', {}, true);
     const novos = ps.filter(p => !S.vistos.has(p.id));
